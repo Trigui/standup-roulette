@@ -57,11 +57,11 @@
 
   <!-- Home: create or join -->
   <section class="home" id="home">
-    <h2>Join or start a session</h2>
+    <h2 id="homeTitle">Join or start a session</h2>
     <p class="hint">Use a first name or nickname only. No login needed.</p>
     <input id="name" placeholder="Your first name" maxlength="30" aria-label="Your name">
     <button class="primary" id="create">Start a new session</button>
-    <div class="row">
+    <div class="row" id="codeRow">
       <input id="codeIn" placeholder="Session code" maxlength="6" aria-label="Session code" style="text-transform:uppercase">
       <button id="join">Join</button>
     </div>
@@ -97,7 +97,10 @@
       <div id="qr"></div>
     </details>
     <ul id="people"></ul>
-    <div class="row" style="margin-top:12px" id="roundBox" hidden><button id="resetRound">New round</button></div>
+    <div class="row" style="margin-top:12px">
+      <span id="roundBox" hidden><button id="resetRound">New round</button></span>
+      <button id="leave">Leave session</button>
+    </div>
   </section>
 
   <section id="blockerBox" hidden aria-label="Blocker log">
@@ -161,7 +164,7 @@ $('join').onclick = () => {
 function handle(m) {
   if (m.type === 'error') {
     $('msg').textContent = m.message;
-    if (m.fatal) { pending = null; ss.del('sr_session'); showHome(); }
+    if (m.fatal) { pending = null; ss.del('sr_session'); history.replaceState(null, '', '/'); showHome(); }
     return;
   }
   $('msg').textContent = '';
@@ -218,7 +221,17 @@ function showTime() {
 setInterval(showTime, 200);
 
 // ---------- Render ----------
+// If the page was opened with a session code in the link, only offer to join that session.
+function homeMode() {
+  const code = (new URLSearchParams(location.search).get('s') || '').toUpperCase().slice(0, 6);
+  $('create').hidden = !!code;
+  $('codeRow').hidden = !!code;
+  $('homeTitle').textContent = code ? 'Join session ' + code : 'Join or start a session';
+  if (code) $('codeIn').value = code;
+}
+
 function showHome() {
+  homeMode();
   st = null; seenSpin = undefined;
   ['stage', 'peopleBox', 'blockerBox'].forEach(id => $(id).hidden = true);
   $('home').hidden = false;
@@ -271,6 +284,12 @@ $('startPause').onclick = () => send({ type: 'timer', action: st.timer.running ?
 $('resetTimer').onclick = () => send({ type: 'timer', action: 'reset', minutes: +$('minutes').value });
 $('minutes').onchange = () => { if (!st.timer.running) send({ type: 'timer', action: 'reset', minutes: +$('minutes').value }); };
 $('resetRound').onclick = () => send({ type: 'reset_round' });
+$('leave').onclick = () => {                       // forget this session and go back to the start screen
+  pending = null; ss.del('sr_session');
+  if (ws) ws.close();
+  history.replaceState(null, '', '/');
+  $('codeIn').value = ''; showHome();
+};
 
 // ---------- Blocker log (local to the host's browser, never sent to the server) ----------
 let blockers = ls.get('sr_blockers', []);
@@ -302,7 +321,8 @@ $('addBlocker').onsubmit = e => {
 const linkCode = (new URLSearchParams(location.search).get('s') || '').toUpperCase().slice(0, 6);
 const saved = ss.get('sr_session');
 $('name').value = ss.get('sr_name') || '';
-if (linkCode) { $('codeIn').value = linkCode; $('name').focus(); }
+homeMode();
+if (linkCode) $('name').focus();
 if (saved && (!linkCode || linkCode === saved.code)) {
   $('name').value = saved.name;
   pending = { type: 'join', code: saved.code, token, name: saved.name };
