@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standup Roulette</title>
+<style>
+  :root { --bg:#eef1f4; --panel:#fff; --ink:#14213d; --muted:#5c6b80; --line:#d5dce5; --teal:#0f766e; --amber:#f2a900; --red:#c0392b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1722; --panel:#19232f; --ink:#e8eef5; --muted:#93a3b8; --line:#2c3a4a; --teal:#2dd4bf; --amber:#f5b82e; --red:#ff7a6b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Trebuchet MS","Segoe UI",sans-serif; line-height:1.45; }
+  main { max-width:1040px; margin:0 auto; padding:24px 16px 48px; display:grid; gap:20px; grid-template-columns:1fr 1fr; }
+  h1 { grid-column:1/-1; margin:0; font-size:1.6rem; }
+  h2 { margin:0 0 12px; font-size:1.05rem; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  .stage { grid-column:1/-1; display:grid; gap:24px; grid-template-columns:minmax(260px,380px) 1fr; align-items:center; }
+  .home { grid-column:1/-1; max-width:460px; display:grid; gap:12px; }
+  @media (max-width:760px) { main, .stage { grid-template-columns:1fr; } }
+  .wheel-wrap { position:relative; width:100%; max-width:380px; aspect-ratio:1; margin:0 auto; }
+  #wheel { width:100%; height:100%; border-radius:50%; transition:transform 4s cubic-bezier(.12,.6,.1,1); }
+  .pointer { position:absolute; top:-8px; left:50%; width:0; height:0; transform:translateX(-50%);
+    border-left:12px solid transparent; border-right:12px solid transparent; border-top:22px solid var(--ink); }
+  .hub { position:absolute; inset:41%; border-radius:50%; background:var(--panel); border:3px solid var(--ink); }
+  .speaker { font-size:2.2rem; font-weight:700; min-height:2.8rem; margin:0; overflow-wrap:anywhere; }
+  .hint { color:var(--muted); margin:0 0 12px; }
+  #time { font-size:4.2rem; font-weight:700; font-variant-numeric:tabular-nums; margin:4px 0 12px; }
+  #time.warn { color:var(--red); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, input { font:inherit; border-radius:8px; border:1px solid var(--line); padding:8px 12px; background:var(--panel); color:var(--ink); }
+  input { flex:1; min-width:120px; }
+  button { cursor:pointer; }
+  button.primary { background:var(--teal); border-color:var(--teal); color:#fff; font-weight:700; }
+  @media (prefers-color-scheme: dark) { button.primary { color:#08201d; } }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline:3px solid var(--amber); outline-offset:1px; }
+  ul { list-style:none; margin:12px 0 0; padding:0; }
+  li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--line); }
+  li.done .name { text-decoration:line-through; color:var(--muted); }
+  li.offline .name { color:var(--muted); font-style:italic; }
+  li.current .name { font-weight:700; color:var(--teal); }
+  li.resolved .text { text-decoration:line-through; color:var(--muted); }
+  .small { padding:3px 8px; font-size:.85rem; }
+  .empty, .badge { color:var(--muted); }
+  .grow { flex:1; overflow-wrap:anywhere; }
+  .code { font-size:1.8rem; font-weight:700; letter-spacing:.12em; }
+  #msg { grid-column:1/-1; color:var(--red); min-height:1.4em; margin:0; }
+  #qr svg { width:160px; height:160px; background:#fff; border-radius:6px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Standup Roulette</h1>
+  <p id="msg" role="alert"></p>
+
+  <!-- Home: create or join -->
+  <section class="home" id="home">
+    <h2>Join or start a session</h2>
+    <p class="hint">Use a first name or nickname only. No login needed.</p>
+    <input id="name" placeholder="Your first name" maxlength="30" aria-label="Your name">
+    <button class="primary" id="create">Start a new session</button>
+    <div class="row">
+      <input id="codeIn" placeholder="Session code" maxlength="6" aria-label="Session code" style="text-transform:uppercase">
+      <button id="join">Join</button>
+    </div>
+  </section>
+
+  <!-- Session -->
+  <section class="stage" id="stage" aria-label="Roulette and timer" hidden>
+    <div class="wheel-wrap">
+      <canvas id="wheel" width="760" height="760" aria-hidden="true"></canvas>
+      <div class="hub"></div><div class="pointer"></div>
+    </div>
+    <div>
+      <p class="hint" id="hint"></p>
+      <p class="speaker" id="speaker" aria-live="polite"></p>
+      <div id="time">02:00</div>
+      <div class="row" id="hostControls" hidden>
+        <button class="primary" id="spin">Spin</button>
+        <button id="startPause">Start</button>
+        <button id="resetTimer">Reset timer</button>
+        <label class="row">Minutes
+          <input id="minutes" type="number" min="1" max="30" value="2" style="max-width:70px;flex:none">
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <section id="peopleBox" hidden>
+    <h2>Participants</h2>
+    <details id="invite">
+      <summary>Invite people</summary>
+      <p>Code: <span class="code" id="code"></span></p>
+      <p class="grow"><a id="link" href="#"></a></p>
+      <div id="qr"></div>
+    </details>
+    <ul id="people"></ul>
+    <div class="row" style="margin-top:12px" id="roundBox" hidden><button id="resetRound">New round</button></div>
+  </section>
+
+  <section id="blockerBox" hidden aria-label="Blocker log">
+    <h2>Blocker log <span class="badge">(only in this browser)</span></h2>
+    <form class="row" id="addBlocker">
+      <input id="blockerText" placeholder="Short blocker description" maxlength="120" aria-label="Blocker text">
+      <button class="primary">Add</button>
+    </form>
+    <ul id="blockers"></ul>
+  </section>
+</main>
+
+<script src="/qrcode.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = ['#0f766e','#f2a900','#3b6ea5','#c0392b','#7a5195','#2f9e44','#e07a1f','#4a5568'];
+const SPIN_MS = 4100;
+
+// ---------- Local storage helpers (try/catch in case storage is blocked) ----------
+const ss = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { sessionStorage.removeItem(k); } catch {} }
+};
+const ls = {
+  get(k, f) { try { return JSON.parse(localStorage.getItem(k)) ?? f; } catch { return f; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+// ---------- Connection ----------
+let ws = null, pending = null, st = null, offset = 0, seenSpin = undefined, rotation = 0, spinning = false;
+const token = (ss.get('sr_token') || (() => {
+  const t = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  ss.set('sr_token', t); return t;
+})());
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => { if (pending) ws.send(JSON.stringify(pending)); };
+  ws.onmessage = e => handle(JSON.parse(e.data));
+  ws.onclose = () => { if (pending) setTimeout(connect, 2000); };   // keep trying while in a session
+}
+const send = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
+setInterval(() => send({ type: 'ping' }), 25000);                     // keeps the connection alive on hosts
+
+function enter(msg) {
+  const name = $('name').value.trim();
+  if (!name) { $('msg').textContent = 'Enter your name first.'; return; }
+  $('msg').textContent = '';
+  ss.set('sr_name', name);
+  pending = { ...msg, token, name };
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(pending)); else connect();
+}
+$('create').onclick = () => enter({ type: 'create' });
+$('join').onclick = () => {
+  const code = $('codeIn').value.trim().toUpperCase();
+  if (!code) { $('msg').textContent = 'Enter the session code.'; return; }
+  enter({ type: 'join', code });
+};
+
+function handle(m) {
+  if (m.type === 'error') {
+    $('msg').textContent = m.message;
+    if (m.fatal) { pending = null; ss.del('sr_session'); showHome(); }
+    return;
+  }
+  $('msg').textContent = '';
+  if (!st) seenSpin = m.spin ? m.spin.id : null;                        // do not replay an old spin on join
+  st = m;
+  offset = m.now - Date.now();
+  pending = { type: 'join', code: m.code, token, name: m.you.name };    // used for reconnects
+  ss.set('sr_session', { code: m.code, name: m.you.name });
+  if (m.spin && m.spin.id !== seenSpin) { seenSpin = m.spin.id; animateSpin(m.spin.index, m.participants.length); }
+  render();
+}
+
+// ---------- Wheel ----------
+function drawWheel() {
+  const c = $('wheel'), ctx = c.getContext('2d'), r = c.width / 2, ps = st.participants;
+  ctx.clearRect(0, 0, c.width, c.height);
+  const seg = 2 * Math.PI / ps.length;
+  ps.forEach((p, i) => {
+    const a0 = -Math.PI / 2 + i * seg;
+    ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 4, a0, a0 + seg); ctx.closePath();
+    ctx.fillStyle = p.spoken ? '#aeb8c5' : COLORS[i % COLORS.length]; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.save(); ctx.translate(r, r); ctx.rotate(a0 + seg / 2);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 36px Trebuchet MS, sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.name.length > 12 ? p.name.slice(0, 11) + '…' : p.name, r - 30, 0);
+    ctx.restore();
+  });
+}
+
+function animateSpin(index, count) {
+  const seg = 360 / count;
+  const center = (index + 0.5) * seg + (Math.random() - 0.5) * seg * 0.6;
+  const delta = (((360 - center) - (rotation % 360)) + 360) % 360;
+  rotation += 360 * 5 + delta;
+  spinning = true;
+  $('wheel').style.transform = `rotate(${rotation}deg)`;
+  setTimeout(() => { spinning = false; render(); }, SPIN_MS);
+}
+
+// ---------- Timer (all clients derive it from the server's end time) ----------
+function timeLeft() {
+  if (!st) return 0;
+  const t = st.timer;
+  const ms = t.running ? t.endTs - (Date.now() + offset) : t.leftMs;
+  return Math.max(0, Math.min(t.durationMs, ms));
+}
+function showTime() {
+  if (!st) return;
+  const s = Math.ceil(timeLeft() / 1000);
+  $('time').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  $('time').classList.toggle('warn', s <= 15 && (s > 0 || st.timer.running === false && st.current !== null && s === 0));
+}
+setInterval(showTime, 200);
+
+// ---------- Render ----------
+function showHome() {
+  st = null; seenSpin = undefined;
+  ['stage', 'peopleBox', 'blockerBox'].forEach(id => $(id).hidden = true);
+  $('home').hidden = false;
+}
+
+function render() {
+  if (!st) return;
+  const you = st.you;
+  $('home').hidden = true;
+  ['stage', 'peopleBox'].forEach(id => $(id).hidden = false);
+  $('blockerBox').hidden = !you.isHost;
+  $('hostControls').hidden = !you.isHost;
+  $('roundBox').hidden = !you.isHost;
+
+  $('code').textContent = st.code;
+  const url = location.origin + '/?s=' + st.code;
+  $('link').textContent = url; $('link').href = url;
+  if ($('qr').dataset.url !== url && window.qrcode) {
+    const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+    $('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    $('qr').dataset.url = url;
+  }
+  if (you.isHost && !$('invite').dataset.opened) { $('invite').open = true; $('invite').dataset.opened = '1'; }
+
+  $('hint').textContent = spinning ? 'Spinning…' :
+    st.current ? 'Your status, please.' :
+    you.isHost ? 'Spin to pick the next person.' : `Waiting for ${st.host || 'the host'} to spin.`;
+  $('speaker').textContent = spinning ? '' : (st.current || '');
+  $('startPause').textContent = st.timer.running ? 'Pause' : 'Start';
+  $('spin').disabled = spinning;
+  if (document.activeElement !== $('minutes')) $('minutes').value = Math.round(st.timer.durationMs / 60000);
+
+  const ul = $('people'); ul.innerHTML = '';
+  st.participants.forEach(p => {
+    const li = document.createElement('li');
+    li.className = (p.spoken ? 'done ' : '') + (p.online ? '' : 'offline ') + (!spinning && p.name === st.current ? 'current' : '');
+    li.innerHTML = '<span class="name grow"></span><span class="badge"></span>';
+    li.querySelector('.name').textContent = p.name + (p.name === you.name ? ' (you)' : '');
+    li.querySelector('.badge').textContent = p.name === st.host ? 'host' : (p.online ? '' : 'offline');
+    ul.appendChild(li);
+  });
+  drawWheel();
+  showTime();
+  if (you.isHost) renderBlockers();
+}
+
+// ---------- Host controls ----------
+$('spin').onclick = () => send({ type: 'spin' });
+$('startPause').onclick = () => send({ type: 'timer', action: st.timer.running ? 'pause' : 'start' });
+$('resetTimer').onclick = () => send({ type: 'timer', action: 'reset', minutes: +$('minutes').value });
+$('minutes').onchange = () => { if (!st.timer.running) send({ type: 'timer', action: 'reset', minutes: +$('minutes').value }); };
+$('resetRound').onclick = () => send({ type: 'reset_round' });
+
+// ---------- Blocker log (local to the host's browser, never sent to the server) ----------
+let blockers = ls.get('sr_blockers', []);
+function renderBlockers() {
+  const bl = $('blockers'); bl.innerHTML = '';
+  if (!blockers.length) bl.innerHTML = '<li class="empty">No blockers logged.</li>';
+  blockers.forEach(b => {
+    const li = document.createElement('li');
+    li.className = b.resolved ? 'resolved' : '';
+    li.innerHTML = '<span class="grow"><strong class="who"></strong>: <span class="text"></span></span>' +
+      '<button class="small res"></button><button class="small del">Delete</button>';
+    li.querySelector('.who').textContent = b.who || 'Team';
+    li.querySelector('.text').textContent = b.text;
+    li.querySelector('.res').textContent = b.resolved ? 'Reopen' : 'Resolve';
+    li.querySelector('.res').onclick = () => { b.resolved = !b.resolved; ls.set('sr_blockers', blockers); renderBlockers(); };
+    li.querySelector('.del').onclick = () => { blockers = blockers.filter(x => x.id !== b.id); ls.set('sr_blockers', blockers); renderBlockers(); };
+    bl.appendChild(li);
+  });
+}
+$('addBlocker').onsubmit = e => {
+  e.preventDefault();
+  const text = $('blockerText').value.trim();
+  if (!text) return;
+  blockers.push({ id: Date.now(), who: st && st.current || '', text, resolved: false });
+  $('blockerText').value = ''; ls.set('sr_blockers', blockers); renderBlockers();
+};
+
+// ---------- Start-up: prefill from link, or rejoin after a page reload ----------
+const linkCode = (new URLSearchParams(location.search).get('s') || '').toUpperCase().slice(0, 6);
+const saved = ss.get('sr_session');
+$('name').value = ss.get('sr_name') || '';
+if (linkCode) { $('codeIn').value = linkCode; $('name').focus(); }
+if (saved && (!linkCode || linkCode === saved.code)) {
+  $('name').value = saved.name;
+  pending = { type: 'join', code: saved.code, token, name: saved.name };
+  connect();
+}
+</script>
+</body>
+</html>

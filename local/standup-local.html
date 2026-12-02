@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standup Roulette</title>
+<style>
+  :root {
+    --bg: #eef1f4; --panel: #ffffff; --ink: #14213d; --muted: #5c6b80;
+    --line: #d5dce5; --teal: #0f766e; --amber: #f2a900; --red: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1722; --panel: #19232f; --ink: #e8eef5; --muted: #93a3b8; --line: #2c3a4a; --teal: #2dd4bf; --amber: #f5b82e; --red: #ff7a6b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Trebuchet MS", "Segoe UI", sans-serif; line-height: 1.45; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+  h1 { grid-column: 1 / -1; margin: 0; font-size: 1.6rem; }
+  h2 { margin: 0 0 12px; font-size: 1.05rem; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .stage { grid-column: 1 / -1; display: grid; gap: 24px; grid-template-columns: minmax(260px, 380px) 1fr; align-items: center; }
+  @media (max-width: 760px) { main, .stage { grid-template-columns: 1fr; } }
+  .wheel-wrap { position: relative; width: 100%; max-width: 380px; aspect-ratio: 1; margin: 0 auto; }
+  #wheel { width: 100%; height: 100%; border-radius: 50%; transition: transform 4s cubic-bezier(.12, .6, .1, 1); }
+  .pointer { position: absolute; top: -8px; left: 50%; width: 0; height: 0; transform: translateX(-50%);
+    border-left: 12px solid transparent; border-right: 12px solid transparent; border-top: 22px solid var(--ink); }
+  .hub { position: absolute; inset: 41%; border-radius: 50%; background: var(--panel); border: 3px solid var(--ink); }
+  .speaker { font-size: 2.2rem; font-weight: 700; min-height: 2.8rem; margin: 0; overflow-wrap: anywhere; }
+  .hint { color: var(--muted); margin: 0 0 12px; }
+  #time { font-size: 4.2rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: 4px 0 12px; }
+  #time.warn { color: var(--red); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, input { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 8px 12px; background: var(--panel); color: var(--ink); }
+  input { flex: 1; min-width: 120px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 700; }
+  @media (prefers-color-scheme: dark) { button.primary { color: #08201d; } }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--amber); outline-offset: 1px; }
+  ul { list-style: none; margin: 12px 0 0; padding: 0; }
+  li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+  li.done .name { text-decoration: line-through; color: var(--muted); }
+  li.current .name { font-weight: 700; color: var(--teal); }
+  li.resolved .text { text-decoration: line-through; color: var(--muted); }
+  .small { padding: 3px 8px; font-size: .85rem; }
+  .empty { color: var(--muted); padding: 8px 0; }
+  .grow { flex: 1; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Standup Roulette</h1>
+
+  <section class="stage" aria-label="Roulette and timer">
+    <div class="wheel-wrap">
+      <canvas id="wheel" width="760" height="760" aria-hidden="true"></canvas>
+      <div class="hub"></div>
+      <div class="pointer"></div>
+    </div>
+    <div>
+      <p class="hint" id="hint">Add participants, then spin.</p>
+      <p class="speaker" id="speaker" aria-live="polite"></p>
+      <div id="time" aria-live="off">02:00</div>
+      <div class="row">
+        <button class="primary" id="spin">Spin</button>
+        <button id="startPause">Start</button>
+        <button id="resetTimer">Reset timer</button>
+        <label class="row">Minutes
+          <input id="minutes" type="number" min="1" max="30" value="2" style="max-width:70px; flex:none">
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Participants">
+    <h2>Participants</h2>
+    <form class="row" id="addPerson">
+      <input id="personName" placeholder="First name or nickname" maxlength="30" aria-label="Participant name">
+      <button class="primary">Add</button>
+    </form>
+    <ul id="people"></ul>
+    <div class="row" style="margin-top:12px"><button id="resetRound">New round</button></div>
+  </section>
+
+  <section aria-label="Blocker log">
+    <h2>Blocker log</h2>
+    <form class="row" id="addBlocker">
+      <input id="blockerText" placeholder="Short blocker description" maxlength="120" aria-label="Blocker text">
+      <button class="primary">Add</button>
+    </form>
+    <ul id="blockers"></ul>
+  </section>
+</main>
+
+<script>
+// ---------- Storage (names and blockers stay in this browser only) ----------
+const store = {
+  get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ } }
+};
+let people = store.get('sr_people', []);      // [{name, spoken}]
+let blockers = store.get('sr_blockers', []);  // [{id, who, text, resolved}]
+let current = null;                           // index of the person who is speaking
+let rotation = 0, spinning = false;
+
+const $ = id => document.getElementById(id);
+const COLORS = ['#0f766e', '#f2a900', '#3b6ea5', '#c0392b', '#7a5195', '#2f9e44', '#e07a1f', '#4a5568'];
+
+// ---------- Wheel ----------
+function drawWheel() {
+  const c = $('wheel'), ctx = c.getContext('2d'), r = c.width / 2;
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!people.length) {
+    ctx.fillStyle = '#c9d1db'; ctx.beginPath(); ctx.arc(r, r, r - 4, 0, 7); ctx.fill();
+    return;
+  }
+  const seg = 2 * Math.PI / people.length;
+  people.forEach((p, i) => {
+    const a0 = -Math.PI / 2 + i * seg; // segment 0 starts at the top, clockwise
+    ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, r - 4, a0, a0 + seg); ctx.closePath();
+    ctx.fillStyle = p.spoken ? '#aeb8c5' : COLORS[i % COLORS.length]; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.save(); ctx.translate(r, r); ctx.rotate(a0 + seg / 2);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 36px Trebuchet MS, sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.name.length > 12 ? p.name.slice(0, 11) + '…' : p.name, r - 30, 0);
+    ctx.restore();
+  });
+}
+
+function spin() {
+  if (spinning) return;
+  const open = people.map((p, i) => i).filter(i => !people[i].spoken);
+  if (!open.length) { $('hint').textContent = 'Everyone has spoken. Start a new round.'; return; }
+  const pick = open[Math.floor(Math.random() * open.length)];
+  const seg = 360 / people.length;
+  const center = (pick + 0.5) * seg + (Math.random() - 0.5) * seg * 0.6; // land inside the segment
+  const delta = (((360 - center) - (rotation % 360)) + 360) % 360;
+  rotation += 360 * 5 + delta;
+  spinning = true; $('spin').disabled = true; $('speaker').textContent = '';
+  $('hint').textContent = 'Spinning…';
+  $('wheel').style.transform = `rotate(${rotation}deg)`;
+  setTimeout(() => {
+    spinning = false; $('spin').disabled = false;
+    people[pick].spoken = true; current = pick;
+    $('speaker').textContent = people[pick].name;
+    $('hint').textContent = 'Your status, please.';
+    save(); render(); resetTimer(); startTimer();
+  }, 4100);
+}
+
+// ---------- Timer (stores an end timestamp, so it stays accurate) ----------
+let endTs = 0, left = 0, tick = null;
+const minutesMs = () => Math.max(1, Math.min(30, +$('minutes').value || 2)) * 60000;
+function showTime() {
+  const s = Math.max(0, Math.ceil(left / 1000));
+  $('time').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  $('time').classList.toggle('warn', s <= 15 && s > 0 || (s === 0 && endTs > 0));
+}
+function startTimer() {
+  if (tick) return;
+  endTs = Date.now() + left;
+  tick = setInterval(() => {
+    left = endTs - Date.now();
+    if (left <= 0) { left = 0; pauseTimer(); }
+    showTime();
+  }, 200);
+  $('startPause').textContent = 'Pause';
+}
+function pauseTimer() { clearInterval(tick); tick = null; $('startPause').textContent = 'Start'; }
+function resetTimer() { pauseTimer(); left = minutesMs(); endTs = 0; showTime(); }
+
+// ---------- Lists ----------
+function save() { store.set('sr_people', people); store.set('sr_blockers', blockers); }
+
+function render() {
+  const ul = $('people'); ul.innerHTML = '';
+  if (!people.length) ul.innerHTML = '<li class="empty">No participants yet.</li>';
+  people.forEach((p, i) => {
+    const li = document.createElement('li');
+    li.className = (p.spoken ? 'done ' : '') + (i === current ? 'current' : '');
+    li.innerHTML = '<span class="name grow"></span><button class="small">Remove</button>';
+    li.querySelector('.name').textContent = p.name;
+    li.querySelector('button').onclick = () => { people.splice(i, 1); current = null; save(); render(); };
+    ul.appendChild(li);
+  });
+  drawWheel();
+
+  const bl = $('blockers'); bl.innerHTML = '';
+  if (!blockers.length) bl.innerHTML = '<li class="empty">No blockers logged.</li>';
+  blockers.forEach(b => {
+    const li = document.createElement('li');
+    li.className = b.resolved ? 'resolved' : '';
+    li.innerHTML = '<span class="grow"><strong class="who"></strong>: <span class="text"></span></span>' +
+      '<button class="small res"></button><button class="small del">Delete</button>';
+    li.querySelector('.who').textContent = b.who || 'Team';
+    li.querySelector('.text').textContent = b.text;
+    li.querySelector('.res').textContent = b.resolved ? 'Reopen' : 'Resolve';
+    li.querySelector('.res').onclick = () => { b.resolved = !b.resolved; save(); render(); };
+    li.querySelector('.del').onclick = () => { blockers = blockers.filter(x => x.id !== b.id); save(); render(); };
+    bl.appendChild(li);
+  });
+}
+
+// ---------- Events ----------
+$('addPerson').onsubmit = e => {
+  e.preventDefault();
+  const name = $('personName').value.trim();
+  if (name) { people.push({ name, spoken: false }); $('personName').value = ''; save(); render(); }
+};
+$('addBlocker').onsubmit = e => {
+  e.preventDefault();
+  const text = $('blockerText').value.trim();
+  if (text) {
+    blockers.push({ id: Date.now(), who: current !== null && people[current] ? people[current].name : '', text, resolved: false });
+    $('blockerText').value = ''; save(); render();
+  }
+};
+$('spin').onclick = spin;
+$('startPause').onclick = () => { if (tick) pauseTimer(); else { if (left <= 0) left = minutesMs(); startTimer(); } };
+$('resetTimer').onclick = resetTimer;
+$('minutes').onchange = () => { if (!tick) resetTimer(); };
+$('resetRound').onclick = () => {
+  people.forEach(p => p.spoken = false); current = null;
+  $('speaker').textContent = ''; $('hint').textContent = 'New round. Spin when ready.';
+  save(); render(); resetTimer();
+};
+
+resetTimer(); render();
+</script>
+</body>
+</html>

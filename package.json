@@ -1,0 +1,12 @@
+{
+  "name": "standup-roulette",
+  "version": "1.0.0",
+  "description": "Standup roulette with shared sessions (QR code or link, no login)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "qrcode-generator": "^1.4.4",
+    "ws": "^8.18.0"
+  }
+}
