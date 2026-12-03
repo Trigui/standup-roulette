@@ -8,6 +8,7 @@ const { WebSocketServer } = require('ws');
 const PORT = process.env.PORT || 3000;
 const SPIN_MS = 4100;                 // must match the wheel animation in the page
 const IDLE_MS = 2 * 60 * 60 * 1000;   // delete sessions after 2 hours of inactivity
+const GRACE_MS = 60 * 1000;           // a dropped connection keeps its seat this long (page reload, phone sleep)
 const MAX_SESSIONS = 200, MAX_PEOPLE = 30;
 const sessions = new Map();           // code -> session
 
@@ -59,14 +60,24 @@ function broadcast(s) {
   s.people.forEach(p => send(p.ws, { ...base, you: { name: p.name, isHost: p.token === s.host } }));
 }
 
+// Remove someone from a session. If the host goes, the next person becomes host.
+function removePerson(s, p) {
+  s.people = s.people.filter(x => x !== p);
+  if (p.ws) p.ws.ctx = null;
+  if (s.current === p.name) s.current = null;
+  if (!s.people.length) { sessions.delete(s.code); return; }
+  if (s.host === p.token) s.host = (s.people.find(x => x.ws) || s.people[0]).token;
+  broadcast(s);
+}
+
 function attach(s, ws, token, name) {
   let p = s.people.find(x => x.token === token);
   if (p) {                                   // reconnect: same token takes its seat back
     if (p.ws && p.ws !== ws) p.ws.close();
-    p.ws = ws;
+    p.ws = ws; p.offlineSince = 0;
   } else {
     if (s.people.length >= MAX_PEOPLE) return send(ws, { type: 'error', message: 'Session is full.' });
-    p = { token, name: uniqueName(s, name), spoken: false, ws };
+    p = { token, name: uniqueName(s, name), spoken: false, ws, offlineSince: 0 };
     s.people.push(p);
   }
   ws.ctx = { s, p };
@@ -101,6 +112,7 @@ wss.on('connection', ws => {
 
     if (!ws.ctx) return;
     const { s, p } = ws.ctx;
+    if (m.type === 'leave') return removePerson(s, p);   // explicit leave: gone from the list right away
     if (p.token !== s.host) return;          // everything below is host only
     const now = Date.now(), t = s.timer;
 
@@ -133,9 +145,17 @@ wss.on('connection', ws => {
   ws.on('close', () => {
     if (!ws.ctx) return;
     const { s, p } = ws.ctx;
-    if (p.ws === ws) { p.ws = null; broadcast(s); }
+    if (p.ws === ws) { p.ws = null; p.offlineSince = Date.now(); broadcast(s); }
   });
 });
+
+// People whose connection dropped and did not come back within the grace period are removed.
+setInterval(() => {
+  const now = Date.now();
+  for (const s of [...sessions.values()]) {
+    s.people.filter(p => !p.ws && now - p.offlineSince > GRACE_MS).forEach(p => removePerson(s, p));
+  }
+}, 10 * 1000).unref();
 
 // Remove idle sessions.
 setInterval(() => {

@@ -287,6 +287,7 @@ $('resetTimer').onclick = () => send({ type: 'timer', action: 'reset', minutes: 
 $('minutes').onchange = () => { if (!st.timer.running) send({ type: 'timer', action: 'reset', minutes: +$('minutes').value }); };
 $('resetRound').onclick = () => send({ type: 'reset_round' });
 $('leave').onclick = () => {                       // forget this session and go back to the start screen
+  send({ type: 'leave' });                        // tell the server, so we disappear from everyone's list
   pending = null; ss.del('sr_session');
   if (ws) ws.close();
   history.replaceState(null, '', '/');
