@@ -155,6 +155,7 @@ function enter(msg) {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify(pending)); else connect();
 }
 $('create').onclick = () => enter({ type: 'create' });
+$('name').onkeydown = e => { if (e.key === 'Enter' && $('codeIn').hidden) $('join').click(); };
 $('join').onclick = () => {
   const code = $('codeIn').value.trim().toUpperCase();
   if (!code) { $('msg').textContent = 'Enter the session code.'; return; }
@@ -225,7 +226,8 @@ setInterval(showTime, 200);
 function homeMode() {
   const code = (new URLSearchParams(location.search).get('s') || '').toUpperCase().slice(0, 6);
   $('create').hidden = !!code;
-  $('codeRow').hidden = !!code;
+  $('codeIn').hidden = !!code;                       // hide only the code field, the Join button stays
+  $('join').classList.toggle('primary', !!code);
   $('homeTitle').textContent = code ? 'Join session ' + code : 'Join or start a session';
   if (code) $('codeIn').value = code;
 }
